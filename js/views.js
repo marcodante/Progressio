@@ -91,7 +91,7 @@ function entryCard(a, en, ei, prevSS) {
   if (ex.notes) h += '<p class="note">' + esc(ex.notes) + '</p>';
   if (a.mode !== 'edit') h += '<p class="advice t-' + sug.type + '">' + sug.text + '</p>';
   const rpe = st.settings.rpe;
-  h += '<div class="sets' + (rpe ? ' has-rpe' : '') + '">';
+  h += '<div class="sets' + (rpe ? ' has-rpe' : '') + (ex.kind === 'time' ? ' is-time' : '') + '">';
   let wn = 0;
   en.sets.forEach((s, si) => {
     const t = s.type || 'n'; if (t !== 'w') wn++;
@@ -106,7 +106,7 @@ function entryCard(a, en, ei, prevSS) {
   });
   h += '</div>';
   if (hist.length) { const last = hist[hist.length - 1]; h += '<p class="prev num">Ultima volta, ' + relDay(last.date) + ': ' + esc(setsTxt(ex, last.sets)) + '</p>'; }
-  h += '<div class="row tools">' + btn('set-add', '+ Serie', 'ghost small') + btn('set-warm', '+ Riscaldamento', 'ghost small') + btn('rest', '⏱ ' + mmss(en.target.rest || st.settings.rest), 'ghost small') + btn('en-tools', en.open ? 'Chiudi' : 'Altro', 'ghost small') + '</div>';
+  h += '<div class="row tools">' + (ex.kind === 'time' && !allDone ? btn('interval', '▶ Avvia timer serie', 'primary small') : '') + btn('set-add', '+ Serie', 'ghost small') + btn('set-warm', '+ Riscaldamento', 'ghost small') + btn('rest', '⏱ ' + mmss(en.target.rest || st.settings.rest), 'ghost small') + btn('en-tools', en.open ? 'Chiudi' : 'Altro', 'ghost small') + '</div>';
   if (en.open) {
     h += '<div class="tools-more stack-s"><div class="field"><label for="en-note-' + ei + '">Nota su questo esercizio</label><input id="en-note-' + ei + '" data-f="en-note" value="' + esc(en.note) + '" placeholder="Sedile 4, presa stretta…"></div>'
       + '<label class="toggle"><input type="checkbox" data-f="en-ss" id="en-ss-' + ei + '"' + (en.ss ? ' checked' : '') + (ei === a.entries.length - 1 ? ' disabled' : '') + '> In superserie con l\'esercizio successivo (il recupero parte dopo il secondo)</label>'
@@ -128,6 +128,7 @@ export function vSummary(ui) {
     const d = now != null && was != null ? now - was : null;
     return '<tr><td><b>' + esc(exName(en.eid)) + '</b><span>' + esc(setsTxt(ex, en.sets)) + '</span></td><td class="delta ' + (d == null ? '' : d > 0.05 ? 'up' : d < -0.05 ? 'down' : '') + '">' + (d == null ? 'prima volta' : (d > 0 ? '+' : '') + fmt(round(d, 1)) + (ex.kind === 'time' ? ' s' : ' kg 1RM')) + '</td></tr>';
   }).join('') + '</tbody></table></section>';
+  h += syncCard();
   h += '<div class="row">' + btn('tab-oggi', 'Fatto', 'primary') + btn('session-open', 'Vedi dettaglio', 'ghost', ' data-id="' + s.id + '"') + '</div>';
   return h;
 }
@@ -381,6 +382,17 @@ function vSync() {
   if (SY.state === 'login') h += '<p class="err">' + esc(SY.msg) + '</p><div class="row">' + btn('ms-in', 'Accedi di nuovo', 'primary') + '</div>';
   else if (SY.state === 'error') h += '<p class="err">' + esc(SY.msg) + '</p>';
   return h + '<div class="row">' + btn('ms-sync', SY.state === 'busy' ? 'Sincronizzo…' : 'Sincronizza ora', '', SY.state === 'busy' ? ' disabled' : '') + btn('ms-out', 'Scollega', 'ghost') + '</div></section>';
+}
+/** After a workout: say where it is saved, and offer to sync when OneDrive needs a tap. */
+function syncCard() {
+  if (!syncConfigured()) return '';
+  let t, b = '';
+  if (!SY.account) { t = 'L\'allenamento è salvato sul telefono. Vuoi tenerne una copia anche su OneDrive?'; b = btn('ms-in', 'Collega OneDrive', 'primary small'); }
+  else if (SY.state === 'login') { t = 'L\'allenamento è salvato sul telefono, ma l\'accesso a OneDrive è scaduto.'; b = btn('ms-in', 'Sincronizza ora', 'primary small'); }
+  else if (SY.state === 'error') { t = 'Non sono riuscito a salvarlo su OneDrive: ' + esc(SY.msg); b = btn('ms-sync', 'Riprova', 'small'); }
+  else if (SY.state === 'busy' || meta.dirty) t = 'Salvataggio su OneDrive in corso…';
+  else t = '☁ Salvato anche su OneDrive.';
+  return '<section class="panel sync-card"><p style="margin:0">' + t + '</p>' + (b ? '<div class="row" style="margin-top:10px">' + b + '</div>' : '') + '</section>';
 }
 export function syncBadge() {
   if (!SY.account) return '';

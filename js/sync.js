@@ -6,7 +6,10 @@ const CFG = window.DP_CONFIG || {};
 const SCOPES = ['Files.ReadWrite.AppFolder'];
 const FILE = 'https://graph.microsoft.com/v1.0/me/drive/special/approot:/doppia-progressione.json';
 const COLLS = ['exercises', 'routines', 'sessions', 'body', 'cardio'];
-export const SY = { msal: null, account: null, state: 'off', msg: '', timer: null, busy: false, again: false, onState: () => {} };
+export const SY = { msal: null, account: null, state: 'off', msg: '', timer: null, busy: false, again: false, returned: false, onState: () => {}, canRedirect: () => true };
+const AUTO_KEY = 'dp-auto-login', AUTO_GAP = 30 * 60 * 1000;
+const lastAuto = () => { try { return +localStorage.getItem(AUTO_KEY) || 0; } catch (e) { return 0; } };
+const markAuto = () => { try { localStorage.setItem(AUTO_KEY, String(Date.now())); } catch (e) { } };
 export const syncConfigured = () => !!CFG.clientId;
 
 function set(state, msg) { SY.state = state; SY.msg = msg || ''; SY.onState(); }
@@ -35,13 +38,14 @@ async function token() {
   try { return (await SY.msal.acquireTokenSilent({ scopes: SCOPES, account: SY.account })).accessToken; }
   catch (e) {
     if (e instanceof msal.InteractionRequiredAuthError || /interaction_required|login_required|consent_required|no_tokens_found|monitor_window_timeout/i.test(e.errorCode || '')) {
-      let tried = ''; try { tried = sessionStorage.getItem('dp-auto-login') || ''; } catch (x) { }
-      if (!tried && document.visibilityState === 'visible') {
-        try { sessionStorage.setItem('dp-auto-login', '1'); } catch (x) { }
-        await SY.msal.acquireTokenRedirect({ scopes: SCOPES, account: SY.account, prompt: 'none' });
+      // Microsoft lets a browser app keep its sign-in for 24 hours: renew it silently with a quick round trip
+      // to Microsoft (no password if the account is remembered), at most every 30 minutes and never mid-workout.
+      if (Date.now() - lastAuto() > AUTO_GAP && document.visibilityState === 'visible' && SY.canRedirect()) {
+        markAuto();
+        await SY.msal.acquireTokenRedirect({ scopes: SCOPES, account: SY.account, loginHint: SY.account.username, prompt: 'none' });
         return null;
       }
-      set('login', 'L\'accesso a Microsoft è scaduto. I dati restano sul telefono: accedi di nuovo e si sincronizzano da soli.');
+      set('login', 'L\'accesso a OneDrive è scaduto. I dati restano sul telefono: tocca Sincronizza e si allineano da soli.');
       return null;
     }
     throw e;
@@ -97,10 +101,19 @@ export async function initSync() {
     let res = null;
     try { res = await SY.msal.handleRedirectPromise(); } catch (e) { if (!SY.msal.getAllAccounts().length) throw e; }
     SY.account = (res && res.account) || SY.msal.getAllAccounts()[0] || null;
+    SY.returned = !!res;
     if (SY.account) { set('ok'); syncNow(); } else set('off');
   } catch (e) { set('error', 'Accesso a Microsoft non riuscito: ' + ((e && (e.errorMessage || e.message)) || e)); }
 }
-export async function signIn() { if (!SY.msal) return; try { sessionStorage.removeItem('dp-auto-login'); } catch (x) { } try { await SY.msal.loginRedirect({ scopes: SCOPES, prompt: 'select_account' }); } catch (e) { set('error', 'Accesso non avviato: ' + (e.message || e)); } }
+/** First connection: choose the account. Renewal: go straight back to the same account (usually no password). */
+export async function signIn() {
+  if (!SY.msal) return;
+  markAuto();
+  try {
+    if (SY.account) await SY.msal.acquireTokenRedirect({ scopes: SCOPES, account: SY.account, loginHint: SY.account.username });
+    else await SY.msal.loginRedirect({ scopes: SCOPES, prompt: 'select_account' });
+  } catch (e) { set('error', 'Accesso non avviato: ' + (e.message || e)); }
+}
 export async function signOut() { if (!SY.msal || !SY.account) return; try { await SY.msal.clearCache({ account: SY.account }); } catch (e) { } SY.account = null; set('off'); }
 window.addEventListener('online', () => schedule(500));
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') schedule(400); });

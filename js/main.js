@@ -2,7 +2,7 @@
 import { st, meta, active, hooks, load, put, del, setSettings, setActive, saveActive, setMeta, replaceAll, persistNow, newExercise, findExByName, routineList, mergeImported, mergeProgram, bodyList, DEFAULT_SETTINGS } from './store.js';
 import { startWorkout, editSession, addExercise, toggleSet, finishWorkout, discardWorkout, newEntry, targetFor, warmRecords } from './workout.js';
 import * as V from './views.js';
-import { startTimer, stopTimer, adjust, wakeOn, wakeOff } from './timer.js';
+import { startTimer, stopTimer, adjust, skip, wakeOn, wakeOff } from './timer.js';
 import { SY, initSync, syncNow, schedule, signIn, signOut } from './sync.js';
 import { download, backupText, csvText, bodyCsvText, parseImport } from './io.js';
 import { today, num, round, uid, mmss, fmt, esc, timeLbl } from './util.js';
@@ -147,6 +147,31 @@ function onSetDone(ei, si) {
   let first = ei; while (first > 0 && active.entries[first - 1].ss) first--;
   startTimer(rest, exNameOf(active.entries[first].eid), left ? 'Serie ' + (si + 1) + ' di ' + en.sets.length + ' fatta' : (nextEn && !en.ss ? 'Prossimo: ' + exNameOf(nextEn.eid) : 'Esercizio completato'));
 }
+/* ---------- interval mode for timed exercises (plank…): get ready → hold → rest → hold … ---------- */
+const nextUndone = en => en.sets.findIndex(x => !x.done);
+function intervalStart(ei) {
+  const en = active.entries[ei], si = nextUndone(en);
+  if (si < 0) { toast('Tutte le serie di questo esercizio sono già fatte.'); return; }
+  startTimer(5, exNameOf(en.eid), 'serie ' + (si + 1) + ' di ' + en.sets.length + ' tra poco', { phase: 'prep', onEnd: () => intervalWork(ei, si) });
+}
+function intervalWork(ei, si) {
+  const en = active && active.entries[ei]; if (!en || !en.sets[si]) return stopTimer();
+  const secs = parseInt(en.sets[si].reps, 10) || 60;
+  startTimer(secs, exNameOf(en.eid), 'serie ' + (si + 1) + ' di ' + en.sets.length, { phase: 'work', onEnd: r => intervalDone(ei, si, r) });
+}
+function intervalDone(ei, si, r) {
+  const en = active && active.entries[ei]; if (!en) return stopTimer();
+  const set = en.sets[si];
+  set.reps = String(Math.max(1, Math.round(r.elapsed)));
+  const res = toggleSet(ei, si);
+  render();
+  if (res.ok && res.prs && res.prs.length) toast('<b>Nuovo record</b> ' + esc(res.prs[0]), 'pr');
+  else toast('Serie ' + (si + 1) + ' registrata: ' + set.reps + ' s');
+  const next = nextUndone(en);
+  if (next < 0) { stopTimer(); toast(esc(exNameOf(en.eid)) + ' completato: ' + en.sets.map(x => x.reps + ' s').join(' · ')); return; }
+  const rest = en.target.rest || st.settings.rest;
+  startTimer(rest, exNameOf(en.eid), 'poi serie ' + (next + 1) + ' di ' + en.sets.length, { phase: 'rest', onEnd: () => intervalWork(ei, next) });
+}
 function setAt(el) { const row = el.closest('.set'); return row ? [+row.dataset.e, +row.dataset.s] : [null, null]; }
 function entryAt(el) { const c = el.closest('article.ex'); return c ? +c.id.slice(3) : null; }
 
@@ -165,7 +190,7 @@ document.addEventListener('click', e => {
     case 'start': if (!active) { startWorkout(id || null); push({ name: 'workout' }); wakeOn(); } break;
     case 'finish': ui.finishing = true; ui.confirmDiscard = false; render(); window.scrollTo(0, 0); break;
     case 'finish-no': ui.finishing = false; render(); break;
-    case 'finish-ok': { const mode = active.mode; const sid = finishWorkout(); ui.finishing = false; stopTimer(); wakeOff(); ui.stack = []; if (mode === 'edit') { toast('Modifiche salvate'); push({ name: 'session', sid }); } else push({ name: 'summary', sid }); break; }
+    case 'finish-ok': { const mode = active.mode; const sid = finishWorkout(); ui.finishing = false; stopTimer(); wakeOff(); ui.stack = []; if (mode === 'edit') { toast('Modifiche salvate'); push({ name: 'session', sid }); } else push({ name: 'summary', sid }); if (SY.account) syncNow(); break; }
     case 'discard': ui.confirmDiscard = true; render(); break;
     case 'discard-ok': { const wasEdit = active.mode === 'edit', sid = active.id; discardWorkout(); ui.finishing = false; stopTimer(); wakeOff(); ui.stack = []; if (wasEdit) push({ name: 'session', sid }); else go('oggi'); toast(wasEdit ? 'Modifiche annullate' : 'Allenamento scartato'); break; }
     case 'set-done': { const [ei, si] = setAt(b); onSetDone(ei, si); break; }
@@ -259,6 +284,8 @@ document.addEventListener('click', e => {
     case 't-plus': adjust(15); break;
     case 't-minus': adjust(-15); break;
     case 't-stop': stopTimer(); break;
+    case 't-skip': skip(); break;
+    case 'interval': intervalStart(entryAt(b)); break;
   }
 });
 
@@ -306,7 +333,8 @@ $('fileIn').addEventListener('change', async e => {
 /* ---------- boot ---------- */
 hooks.onChange = () => { schedule(); };
 hooks.onSaveError = () => toast('Non riesco a salvare sul telefono: controlla lo spazio libero.', 'warn');
-SY.onState = () => { const s = screen(); $('syncSlot').innerHTML = V.syncBadge(); if (!s && ui.tab === 'gestisci' && ui.gsub === 'set' && !(document.activeElement && /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName))) render(); };
+SY.canRedirect = () => { const s = screen(); return !(s && s.name === 'workout') && !(document.activeElement && /INPUT|TEXTAREA/.test(document.activeElement.tagName)); };
+SY.onState = () => { const s = screen(); $('syncSlot').innerHTML = V.syncBadge(); if (s && s.name === 'summary') { render(); return; } if (SY.returned && SY.state === 'ok' && !meta.dirty) { SY.returned = false; toast('Sincronizzato con OneDrive'); } if (!s && ui.tab === 'gestisci' && ui.gsub === 'set' && !(document.activeElement && /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName))) render(); };
 SY.onData = () => { applyTheme(); const s = screen(); if (!s || s.name === 'session' || s.name === 'summary') render(); };
 
 (async function boot() {
