@@ -1,7 +1,7 @@
 // Progressio - service worker
 // Funziona offline: serve i file dalla cache e li aggiorna in background,
 // quindi una nuova versione caricata su GitHub compare alla seconda apertura.
-const CACHE = 'dp-v5';
+const CACHE = 'dp-v7';
 const CORE = ['./', './index.html', './manifest.webmanifest', './config.js', './vendor/msal-browser.min.js',
   './js/main.js', './js/store.js', './js/engine.js', './js/views.js', './js/workout.js', './js/timer.js', './js/charts.js', './js/sync.js', './js/io.js', './js/util.js',
   './icons/icon-192.png', './icons/icon-512.png', './icons/maskable-512.png', './icons/apple-touch-icon.png'];
